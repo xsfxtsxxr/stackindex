@@ -53,6 +53,8 @@ deploy/
 Dockerfile         Docker 镜像（仅托管 dist，不在镜像内构建）
 docker-compose.yml Compose 部署
 .dockerignore
+.github/workflows/
+  deploy.yml       push main 后自动 lint / build / scp 部署
 ```
 
 ## 部署
@@ -130,6 +132,68 @@ docker compose up -d --build
 - 更新版本：本地重新 `npm run build` 并上传 `dist/`，然后在服务器执行 `docker build -t stackindex . && docker rm -f stackindex`，再重新 `docker run`；或直接 `docker compose up -d --build`。
 - 查看状态与日志：`docker ps`、`docker logs -f stackindex`。
 - 想用 80 端口：改宿主机映射即可（`-p 80:3000`，Compose 中改为 `"80:3000"`），容器内 Nginx 始终监听 3000。
+
+### GitHub Actions 自动部署（push main）
+
+工作流在 `.github/workflows/deploy.yml`：推送到 `main`（或手动触发）后依次执行 `npm ci` → `npm run lint` → `npm run build`，再用 `scp` 把 `dist` 上传到服务器 `/var/www/stackindex/dist.new`，随后原子切换为 `/var/www/stackindex/dist` 并删除旧目录。**Nginx 直接读磁盘静态文件，整个过程不需要 reload 或 restart。**
+
+首次配置（密钥对在**本地电脑**生成：私钥 → GitHub Secret，公钥 → 服务器 `authorized_keys`）：
+
+1. 在本地电脑（Git Bash）生成一对专用部署密钥：
+
+```bash
+ssh-keygen -t ed25519 -C "github-actions-deploy" -f ~/.ssh/gh_deploy -N ""
+# 生成两个文件：
+#   ~/.ssh/gh_deploy      私钥 → 只贴进 GitHub Secret（DEPLOY_SSH_KEY）
+#   ~/.ssh/gh_deploy.pub  公钥 → 装到服务器（下一步）
+```
+
+> 密钥对在哪台机器上生成都行，区别只在“私钥给 GitHub、公钥给服务器”。推荐在本机生成，私钥不用离开你的电脑；在服务器上生成也可以，但之后得把私钥内容取回来再贴到 GitHub，多一次明文传输。
+
+2. 把公钥装到服务器（创建专用部署用户 `deploy`，只给它 `/var/www/stackindex` 的写权限）：
+
+```bash
+# 本地执行：创建用户和目录
+ssh root@8.153.94.192 '
+  id deploy >/dev/null 2>&1 || useradd -m -s /bin/bash deploy
+  mkdir -p /home/deploy/.ssh
+  chown -R deploy:deploy /home/deploy/.ssh /var/www/stackindex
+  chmod 700 /home/deploy/.ssh
+'
+
+# 本地执行：把公钥写入 deploy 的 authorized_keys
+ssh root@8.153.94.192 'cat > /home/deploy/.ssh/authorized_keys && chown deploy:deploy /home/deploy/.ssh/authorized_keys && chmod 600 /home/deploy/.ssh/authorized_keys' < ~/.ssh/gh_deploy.pub
+
+# 本地验证：直接输出 ok 且不提示密码，说明公钥生效
+ssh -i ~/.ssh/gh_deploy deploy@8.153.94.192 "echo ok"
+```
+
+2. 推送仓库到 GitHub，确认分支名为 `main`（工作流只监听 `main`）：
+
+```bash
+git init -b main
+git add . && git commit -m "chore: init stackindex"
+git remote add origin git@github.com:<你的账号>/<仓库名>.git
+git push -u origin main
+```
+
+3. 仓库 **Settings → Secrets and variables → Actions → New repository secret** 添加：
+
+| Secret | 值 |
+| --- | --- |
+| `DEPLOY_HOST` | 服务器公网 IP，例如 `8.153.94.192` |
+| `DEPLOY_USER` | `deploy`（或 `root`） |
+| `DEPLOY_SSH_KEY` | 私钥全文：本机 `~/.ssh/gh_deploy` 的内容（含 BEGIN/END 行），也可用 `gh secret set DEPLOY_SSH_KEY < ~/.ssh/gh_deploy` |
+| `DEPLOY_PORT` | 可选，SSH 端口，不填默认 22 |
+
+4. 推送后到仓库 **Actions** 页查看 `Build & Deploy`；也可在页面点 **Run workflow** 手动触发。
+
+说明：
+
+- `dist` 已被 `.gitignore` 忽略，仓库只提交源码，构建在 GitHub 托管 runner 上完成，不占用 ECS 的 2 GiB 内存。
+- 服务器 SSH 端口（默认 22）必须能被 GitHub Actions runner 访问；如果安全组把 22 限制成了你的本地 IP，需要放行或换用部署专用端口。
+- 工作流在切换前先删除旧的临时目录、成功后清理旧 `dist`，不会残留历史 hash 资源；切换期间线上仍由旧 `dist` 提供服务。
+- 若 GitHub 托管 runner 访问你的服务器不稳定，可给仓库挂一台 self-hosted runner，工作流无需改动。
 
 ### 发布检查清单
 

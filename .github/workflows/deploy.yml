@@ -1,0 +1,80 @@
+name: Build & Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一时间只跑一次部署，避免两次 push 交错覆盖 dist
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      TARGET_DIR: /var/www/stackindex
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
+
+      - name: Deploy dist over SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${DEPLOY_HOST}" ] || [ -z "${DEPLOY_USER}" ] || [ -z "${DEPLOY_SSH_KEY}" ]; then
+            echo "Missing secrets: DEPLOY_HOST / DEPLOY_USER / DEPLOY_SSH_KEY" >&2
+            exit 1
+          fi
+
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "${DEPLOY_SSH_KEY}" | tr -d '\r' > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "${DEPLOY_PORT}" -H "${DEPLOY_HOST}" > ~/.ssh/known_hosts 2>/dev/null
+
+          SSH_OPTS=(-p "${DEPLOY_PORT}" -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
+          SCP_OPTS=(-P "${DEPLOY_PORT}" -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
+
+          # 1. 清理上次可能残留的临时目录，再 scp 到 dist.new（不影响线上正在服务的 dist）
+          ssh "${SSH_OPTS[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" "rm -rf '${TARGET_DIR}/dist.new'"
+          scp "${SCP_OPTS[@]}" -r dist "${DEPLOY_USER}@${DEPLOY_HOST}:${TARGET_DIR}/dist.new"
+
+          # 2. 原子切换：dist -> dist.old，dist.new -> dist，成功后删除 dist.old
+          #    Nginx 直接读磁盘上的静态文件，这一步不需要 reload/restart
+          ssh "${SSH_OPTS[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" "
+            set -e
+            cd '${TARGET_DIR}'
+            rm -rf dist.old
+            if [ -d dist ]; then mv dist dist.old; fi
+            mv dist.new dist
+            rm -rf dist.old
+            chmod -R a+rX dist
+            ls -l dist/index.html
+          "
+
+          rm -f ~/.ssh/deploy_key
