@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f4f2ec" />
+    <title>栈引 StackIndex — 全栈工程师的现代文档索引</title>
+    <meta
+      name="description"
+      content="栈引 StackIndex 是全栈工程师的现代技术文档索引，精选 React、Vue、TypeScript、Python、Go、Java、Node.js 等活跃技术栈的官方文档与社区首选资源，支持全局搜索、学习路线与命令速查。"
+    />
+    <meta
+      name="keywords"
+      content="技术文档导航,全栈工程师,程序员导航,React,Vue,TypeScript,Python,Golang,Java,Spring Boot,Node.js,NestJS,现代技术栈"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="栈引 StackIndex — 全栈工程师的现代文档索引" />
+    <meta
+      property="og:description"
+      content="只收录仍在活跃演进的现代技术文档。React、Vue、TypeScript、Python、Go、Java、Node.js 一手资料，一次搜索直达。"
+    />
+    <script>
+      ;(function () {
+        try {
+          var saved = localStorage.getItem('stackindex-theme')
+          var theme =
+            saved === 'dark' || saved === 'light'
+              ? saved
+              : window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light'
+          document.documentElement.dataset.theme = theme
+          document.documentElement.style.colorScheme = theme
+        } catch (error) {
+          document.documentElement.dataset.theme = 'light'
+        }
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

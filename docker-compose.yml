@@ -1,0 +1,9 @@
+services:
+  stackindex:
+    build: .
+    image: stackindex:latest
+    container_name: stackindex
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    mem_limit: 128m
